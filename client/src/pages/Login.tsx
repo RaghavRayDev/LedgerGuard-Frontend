@@ -1,6 +1,6 @@
 
 import { useState, type FormEvent } from "react";
-import { tokenStorage } from "../api";
+import { apiRequest, tokenStorage } from "../api";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ShieldCheck,
@@ -22,26 +22,45 @@ function Login() {
   const [rememberMe, setRememberMe] = useState(false);
   const [message, setMessage] = useState("");
 
-  const handleLogin = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setMessage("");
+  const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
+  e.preventDefault();
+  setMessage("");
 
-    if (!email.trim() || !password) {
-      setMessage("Please enter your email and password.");
-      return;
+  if (!email.trim() || !password) {
+    setMessage("Please enter your email and password.");
+    return;
+  }
+
+  try {
+    setMessage("Signing in...");
+
+    const result = await apiRequest("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password,
+      }),
+    });
+
+    const token = result?.data?.accessToken;
+
+    if (!token) {
+      throw new Error("Login successful, but JWT token was not received.");
     }
 
-    // Dummy authentication for frontend testing
-    try {
-      tokenStorage.setToken("dummy-ledgerguard-token");
+    tokenStorage.setToken(token);
 
-      setMessage("Login successful! Redirecting...");
+    setMessage("Login successful! Redirecting...");
+    navigate("/dashboard");
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : "Login failed. Please try again.";
 
-      navigate("/dashboard");
-    } catch {
-      setMessage("Unable to save login session. Please try again.");
-    }
-  };
+    setMessage(errorMessage);
+  }
+};
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6">

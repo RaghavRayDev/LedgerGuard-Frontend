@@ -1,5 +1,5 @@
 
-const API_BASE_URL = "http://localhost:5000/api";
+const API_BASE_URL = "https://ledgerguard-backend-3gd8.onrender.com/api";
 
 type ApiOptions = RequestInit & {
   token?: string;

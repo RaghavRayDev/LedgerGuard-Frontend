@@ -1,5 +1,6 @@
 
 import { useState, type FormEvent } from "react";
+import { apiRequest } from "../api";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ShieldCheck,
@@ -33,7 +34,7 @@ function Signup() {
     /[0-9]/.test(password) &&
     /[^A-Za-z0-9]/.test(password) ? 4 : 3;
 
-const handleSignup = (e: FormEvent<HTMLFormElement>) => {
+    const handleSignup = async (e: FormEvent<HTMLFormElement>) => {
   e.preventDefault();
   setMessage("");
 
@@ -57,13 +58,33 @@ const handleSignup = (e: FormEvent<HTMLFormElement>) => {
     return;
   }
 
-  // Dummy signup successful
-  navigate("/login", {
-    state: {
-      signupSuccess: true,
-      email: email,
-    },
-  });
+  try {
+    setMessage("Creating your account...");
+
+    await apiRequest("/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({
+        name: name.trim(),
+        companyName: company.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+      }),
+    });
+
+    navigate("/login", {
+      state: {
+        signupSuccess: true,
+        email: email.trim().toLowerCase(),
+      },
+    });
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : "Signup failed. Please try again.";
+
+    setMessage(errorMessage);
+  }
 };
 
   const inputClass =
