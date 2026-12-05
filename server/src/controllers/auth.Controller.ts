@@ -1,3 +1,4 @@
+import User from "../models/User";
 import { Request, Response } from "express";
 import { signupService } from "../services/auth.service";
 import { loginService } from "../services/auth.service";
@@ -57,17 +58,38 @@ export const login = async (
 
 };
 
-export const getProfile = (
+export const getProfile = async (
   req: AuthRequest,
   res: Response
 ) => {
+  try {
+    const user = await User.findById(
+      req.user?.userId
+    ).select("-passwordHash");
 
-  res.status(200).json({
-    success: true,
-    user: req.user,
-  });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
 
+    return res.status(200).json({
+      success: true,
+      user: {
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch profile",
+    });
+  }
 };
+
 
 export const ownerOnlyRoute = (
   req: AuthRequest,

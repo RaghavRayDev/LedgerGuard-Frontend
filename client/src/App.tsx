@@ -58,6 +58,12 @@ import Toast from "./components/Toast";
 import Loading from "./components/Loading";
 import Table from "./components/Table";
 import { apiRequest, tokenStorage } from "./api";
+import {
+  generateSalt,
+  deriveEncryptionKey,
+  encryptText,
+  decryptText,
+} from "./utils/crypto";
 
 const navItems = [
   { name: "Overview", path: "/dashboard", icon: LayoutDashboard },
@@ -84,6 +90,38 @@ function DashboardLayout() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [notificationsRead, setNotificationsRead] = useState(false);
+  const [profile, setProfile] = useState({
+  name: "",
+  email: "",
+  role: "",
+});
+
+
+useEffect(() => {
+  const loadProfile = async () => {
+    try {
+      const token = tokenStorage.getToken();
+
+      if (!token) return;
+
+      const result = await apiRequest("/auth/me", {
+        method: "GET",
+        token,
+      });
+         const user = result?.data?.user || result?.user || result?.data;
+
+       setProfile({
+        name: user?.name || "",
+        email: user?.email || "",
+        role: user?.role || "",
+      });
+    } catch (error) {
+      console.error("Profile loading failed:", error);
+    }
+  };
+
+  loadProfile();
+}, []);
 
   const currentItem = [...navItems, ...managementItems].find(
     (item) => item.path === location.pathname
@@ -181,18 +219,23 @@ function DashboardLayout() {
 
           <div className="flex items-center gap-3 mt-6 pt-5 border-t border-slate-100">
 
-            <div className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">
-              AC
-            </div>
+  <div className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">
+    {profile.name
+      ? profile.name.substring(0, 2).toUpperCase()
+      : "U"}
+  </div>
 
-            <div>
-              <p className="text-sm font-semibold">Admin User</p>
-              <p className="text-xs text-slate-400">
-                admin@acme.com
-              </p>
-            </div>
+  <div>
+    <p className="text-sm font-semibold">
+      {profile.name || "Loading..."}
+    </p>
 
-          </div>
+    <p className="text-xs text-slate-400">
+      {profile.email}
+    </p>
+  </div>
+
+</div>
         </div>
 
       </aside>
@@ -389,7 +432,9 @@ function DashboardLayout() {
                 className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-sm hover:bg-indigo-200 transition"
                 aria-label="User profile"
               >
-                AC
+                {profile.name
+  ? profile.name.substring(0, 2).toUpperCase()
+  : "U"}
               </button>
 
               {profileOpen && (
@@ -397,15 +442,15 @@ function DashboardLayout() {
 
                   <div className="px-3 py-2 border-b border-slate-100 mb-2">
 
-                    <p className="font-semibold text-sm text-slate-800">
-                      Admin User
-                    </p>
+  <p className="font-semibold text-sm text-slate-800">
+    {profile.name || "Loading..."}
+  </p>
 
-                    <p className="text-xs text-slate-400">
-                      admin@acme.com
-                    </p>
+  <p className="text-xs text-slate-400">
+    {profile.email}
+  </p>
 
-                  </div>
+</div>
 
                   <NavLink
                     to="/dashboard/settings"
@@ -931,6 +976,16 @@ function Customers() {
   };
 
   const STORAGE_KEY = "ledgerguard_customers";
+  const ENCRYPTION_SALT_KEY = "ledgerguard_encryption_salt";
+const ENCRYPTION_ENABLED_KEY = "ledgerguard_encryption_enabled";
+ const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null);
+const [passphrase, setPassphrase] = useState("");
+const [confirmPassphrase, setConfirmPassphrase] = useState("");
+const [encryptionMode, setEncryptionMode] = useState<"setup" | "unlock" | "ready">(
+  localStorage.getItem(ENCRYPTION_SALT_KEY) ? "unlock" : "setup"
+);
+const [encryptionError, setEncryptionError] = useState("");
+const [encryptionLoading, setEncryptionLoading] = useState(false);
 
   const defaultCustomers: Customer[] = [
     { id: 1, name: "John Smith", email: "john@acme.com", company: "Acme Corporation", status: "Active" },
@@ -955,12 +1010,116 @@ function Customers() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [company, setCompany] = useState("");
+  const handleEncryptionSetup = async () => {
+  setEncryptionError("");
 
-  // Update state and browser storage together
-  const saveCustomers = (updatedCustomers: Customer[]) => {
-    setCustomers(updatedCustomers);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedCustomers));
-  };
+  if (passphrase.length < 12) {
+    setEncryptionError("Passphrase must be at least 12 characters.");
+    return;
+  }
+
+  if (passphrase !== confirmPassphrase) {
+    setEncryptionError("Passphrases do not match.");
+    return;
+  }
+
+  try {
+    setEncryptionLoading(true);
+
+    const salt = generateSalt();
+    const key = await deriveEncryptionKey(passphrase, salt);
+
+    // Encrypt existing customer records
+    const encryptedCustomers = await Promise.all(
+      customers.map(async (customer) => ({
+        ...customer,
+        name: await encryptText(customer.name, key),
+        email: await encryptText(customer.email, key),
+      }))
+    );
+
+    const verification = await encryptText(
+      "LedgerGuard Encryption Verified",
+      key
+    );
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(encryptedCustomers));
+    localStorage.setItem(ENCRYPTION_SALT_KEY, salt);
+    localStorage.setItem("ledgerguard_encryption_check", verification);
+    localStorage.setItem(ENCRYPTION_ENABLED_KEY, "true");
+
+    setCustomers(customers);
+    setEncryptionKey(key);
+    setEncryptionMode("ready");
+    setPassphrase("");
+    setConfirmPassphrase("");
+  } catch {
+    setEncryptionError("Encryption setup failed. Please try again.");
+  } finally {
+    setEncryptionLoading(false);
+  }
+};
+
+const handleEncryptionUnlock = async () => {
+  setEncryptionError("");
+
+  try {
+    setEncryptionLoading(true);
+
+    const salt = localStorage.getItem(ENCRYPTION_SALT_KEY);
+    const verification = localStorage.getItem("ledgerguard_encryption_check");
+
+    if (!salt || !verification) {
+      throw new Error("Encryption setup data is missing.");
+    }
+
+    const key = await deriveEncryptionKey(passphrase, salt);
+
+    const result = await decryptText(verification, key);
+
+    if (result !== "LedgerGuard Encryption Verified") {
+      throw new Error("Invalid passphrase.");
+    }
+
+    const saved = localStorage.getItem(STORAGE_KEY);
+    const encryptedCustomers = saved ? JSON.parse(saved) as Customer[] : [];
+
+    const decryptedCustomers = await Promise.all(
+      encryptedCustomers.map(async (customer) => ({
+        ...customer,
+        name: await decryptText(customer.name, key),
+        email: await decryptText(customer.email, key),
+      }))
+    );
+
+    setCustomers(decryptedCustomers);
+    setEncryptionKey(key);
+    setEncryptionMode("ready");
+    setPassphrase("");
+  } catch {
+    setEncryptionError("Incorrect passphrase or encrypted data is invalid.");
+  } finally {
+    setEncryptionLoading(false);
+  }
+};
+
+  // Encrypt customer data before saving to browser storage
+const saveCustomers = async (updatedCustomers: Customer[]) => {
+  if (!encryptionKey) {
+    throw new Error("Encryption key is not available. Please unlock encryption.");
+  }
+
+  const encryptedCustomers = await Promise.all(
+    updatedCustomers.map(async (customer) => ({
+      ...customer,
+      name: await encryptText(customer.name, encryptionKey),
+      email: await encryptText(customer.email, encryptionKey),
+    }))
+  );
+
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(encryptedCustomers));
+  setCustomers(updatedCustomers);
+};
 
   const resetForm = () => {
     setName("");
@@ -970,9 +1129,10 @@ function Customers() {
     setShowForm(false);
   };
 
-  const handleSave = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleSave = async (e: FormEvent<HTMLFormElement>) => {
+  e.preventDefault();
 
+  try {
     if (editingId !== null) {
       const updated = customers.map((customer) =>
         customer.id === editingId
@@ -980,7 +1140,7 @@ function Customers() {
           : customer
       );
 
-      saveCustomers(updated);
+      await saveCustomers(updated);
     } else {
       const newCustomer: Customer = {
         id: Date.now(),
@@ -990,12 +1150,14 @@ function Customers() {
         status: "Active",
       };
 
-      saveCustomers([...customers, newCustomer]);
+      await saveCustomers([...customers, newCustomer]);
     }
 
     resetForm();
-  };
-
+  } catch (error) {
+    alert(error instanceof Error ? error.message : "Customer save failed.");
+  }
+};
   const handleEdit = (customer: Customer) => {
     setEditingId(customer.id);
     setName(customer.name);
@@ -1004,31 +1166,107 @@ function Customers() {
     setShowForm(true);
   };
 
-  const handleDelete = (id: number) => {
-    if (window.confirm("Are you sure you want to delete this customer?")) {
-      saveCustomers(customers.filter((customer) => customer.id !== id));
+  const handleDelete = async (id: number) => {
+  if (window.confirm("Are you sure you want to delete this customer?")) {
+    try {
+      await saveCustomers(customers.filter((customer) => customer.id !== id));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Customer delete failed.");
     }
-  };
+  }
+};
 
   // Toggle customer status
-  const toggleStatus = (id: number) => {
-    const updated = customers.map((customer) =>
-      customer.id === id
-        ? {
-            ...customer,
-            status: customer.status === "Active" ? "Inactive" : "Active",
-          } as Customer
-        : customer
-    );
+  const toggleStatus = async (id: number) => {
+  const updated = customers.map((customer) =>
+    customer.id === id
+      ? {
+          ...customer,
+          status: customer.status === "Active" ? "Inactive" : "Active",
+        } as Customer
+      : customer
+  );
 
-    saveCustomers(updated);
-  };
+  try {
+    await saveCustomers(updated);
+  } catch (error) {
+    alert(error instanceof Error ? error.message : "Status update failed.");
+  }
+};
 
   const filteredCustomers = customers.filter((customer) =>
     `${customer.name} ${customer.email} ${customer.company}`
       .toLowerCase()
       .includes(search.toLowerCase())
   );
+    if (encryptionMode !== "ready" || !encryptionKey) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-5">
+        <div className="bg-white rounded-2xl shadow-xl p-8 w-full max-w-md">
+          <div className="flex justify-center mb-5">
+            <ShieldCheck size={40} className="text-indigo-600" />
+          </div>
+
+          <h2 className="text-2xl font-bold text-center mb-3">
+            {encryptionMode === "setup"
+              ? "Setup Customer Encryption"
+              : "Unlock Customer Data"}
+          </h2>
+
+          <p className="text-sm text-slate-500 text-center mb-6">
+            {encryptionMode === "setup"
+              ? "Create a secure passphrase."
+              : "Enter your passphrase to unlock customer data."}
+          </p>
+
+          <input
+            type="password"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            placeholder="Enter passphrase"
+            className="w-full border rounded-xl px-4 py-3 mb-4"
+          />
+
+          {encryptionMode === "setup" && (
+            <input
+              type="password"
+              value={confirmPassphrase}
+              onChange={(e) => setConfirmPassphrase(e.target.value)}
+              placeholder="Confirm passphrase"
+              className="w-full border rounded-xl px-4 py-3 mb-4"
+            />
+          )}
+
+          {encryptionError && (
+            <p className="text-red-600 text-sm mb-3">
+              {encryptionError}
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={encryptionLoading}
+            onClick={
+              encryptionMode === "setup"
+                ? handleEncryptionSetup
+                : handleEncryptionUnlock
+            }
+            className="w-full bg-indigo-600 text-white rounded-xl py-3 font-semibold"
+          >
+            {encryptionLoading
+              ? "Please wait..."
+              : encryptionMode === "setup"
+                ? "Enable Encryption"
+                : "Unlock Customer Data"}
+          </button>
+
+          <p className="text-xs text-amber-600 mt-5 text-center">
+            Keep your passphrase safe. Forgotten passphrases cannot recover encrypted data.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-5 md:p-9 max-w-[1500px] mx-auto">
