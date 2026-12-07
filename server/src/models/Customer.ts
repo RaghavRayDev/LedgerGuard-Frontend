@@ -1,3 +1,4 @@
+
 import mongoose from "mongoose";
 
 const customerSchema = new mongoose.Schema(
@@ -6,12 +7,27 @@ const customerSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
-
     email: {
       type: String,
       required: true,
     },
-
+    phone: {
+      type: String,
+      default: "",
+    },
+    notes: {
+      type: String,
+      default: "",
+    },
+    company: {
+      type: String,
+      default: "",
+    },
+    status: {
+      type: String,
+      enum: ["Active", "Inactive"],
+      default: "Active",
+    },
     tenantId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Tenant",
@@ -23,7 +39,4 @@ const customerSchema = new mongoose.Schema(
   }
 );
 
-export default mongoose.model(
-  "Customer",
-  customerSchema
-);
+export default mongoose.model("Customer", customerSchema);

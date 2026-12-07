@@ -1,73 +1,172 @@
-import { Response } from "express";
 
-import { AuthRequest }
-from "../middleware/auth.middleware";
+import { Response } from "express";
+import mongoose from "mongoose";
+
+import { AuthRequest } from "../middleware/auth.middleware";
 
 import {
- createCustomerService,
- getCustomersService,
-}
-from "../services/customer.service";
+  createCustomerService,
+  getCustomersService,
+  updateCustomerService,
+  deleteCustomerService,
+} from "../services/customer.service";
 
-export const createCustomer =
-async (
- req: AuthRequest,
- res: Response
+// CREATE CUSTOMER
+export const createCustomer = async (
+  req: AuthRequest,
+  res: Response
 ) => {
+  try {
+    const {
+      name,
+      email,
+      phone,
+      notes,
+      company,
+      status,
+    } = req.body;
 
- try {
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      typeof email !== "string" ||
+      !email.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Encrypted name and email are required.",
+      });
+    }
 
-  const { name, email }
-   = req.body;
+    const customer = await createCustomerService(
+      { name, email, phone, notes, company, status },
+      req.user.tenantId
+    );
 
-  const customer =
-   await createCustomerService(
-    name,
-    email,
-    req.user.tenantId
-   );
-
-  res.status(201).json({
-   success:true,
-   data:customer,
-  });
-
- } catch(error:any){
-
-  res.status(400).json({
-   success:false,
-   message:error.message,
-  });
-
- }
-
+    return res.status(201).json({
+      success: true,
+      data: customer,
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
 };
 
-export const getCustomers =
-async (
- req: AuthRequest,
- res: Response
+// GET ALL CUSTOMERS
+export const getCustomers = async (
+  req: AuthRequest,
+  res: Response
 ) => {
+  try {
+    const customers = await getCustomersService(
+      req.user.tenantId
+    );
 
- try {
+    return res.status(200).json({
+      success: true,
+      data: customers,
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
 
-  const customers =
-   await getCustomersService(
-    req.user.tenantId
-   );
+// UPDATE CUSTOMER
+export const updateCustomer = async (
+  req: AuthRequest,
+  res: Response
+) => {
+  try {
+    const customerId = req.params.id;
 
-  res.status(200).json({
-   success:true,
-   data:customers,
-  });
+    if (
+      typeof customerId !== "string" ||
+      !mongoose.isValidObjectId(customerId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid customer ID.",
+      });
+    }
 
- } catch(error:any){
+    const {
+      name,
+      email,
+      phone,
+      notes,
+      company,
+      status,
+    } = req.body;
 
-  res.status(400).json({
-   success:false,
-   message:error.message,
-  });
+    const customer = await updateCustomerService(
+      customerId,
+      { name, email, phone, notes, company, status },
+      req.user.tenantId
+    );
 
- }
+    if (!customer) {
+      return res.status(404).json({
+        success: false,
+        message: "Customer not found.",
+      });
+    }
 
+    return res.status(200).json({
+      success: true,
+      data: customer,
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+// DELETE CUSTOMER
+export const deleteCustomer = async (
+  req: AuthRequest,
+  res: Response
+) => {
+  try {
+    const customerId = req.params.id;
+
+    if (
+      typeof customerId !== "string" ||
+      !mongoose.isValidObjectId(customerId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid customer ID.",
+      });
+    }
+
+    const customer = await deleteCustomerService(
+      customerId,
+      req.user.tenantId
+    );
+
+    if (!customer) {
+      return res.status(404).json({
+        success: false,
+        message: "Customer not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Customer deleted successfully.",
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
 };

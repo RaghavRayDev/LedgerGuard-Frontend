@@ -1,4 +1,4 @@
-
+﻿
 import {
   LayoutDashboard,
   Users,
@@ -553,7 +553,7 @@ function Overview() {
             id: invoice.invoiceNo,
             customer: invoice.customer,
             date: new Date(invoice.issueDate).toLocaleDateString("en-IN"),
-            amount: `₹${Number(invoice.amount).toLocaleString("en-IN")}`,
+            amount: `â‚¹${Number(invoice.amount).toLocaleString("en-IN")}`,
             status: invoice.status,
           }));
 
@@ -967,10 +967,12 @@ function Overview() {
 
 
 function Customers() {
-  type Customer = {
-    id: number;
+    type Customer = {
+    id: string;
     name: string;
     email: string;
+    phone?: string;
+    notes?: string;
     company: string;
     status: "Active" | "Inactive";
   };
@@ -988,16 +990,21 @@ const [encryptionError, setEncryptionError] = useState("");
 const [encryptionLoading, setEncryptionLoading] = useState(false);
 
   const defaultCustomers: Customer[] = [
-    { id: 1, name: "John Smith", email: "john@acme.com", company: "Acme Corporation", status: "Active" },
-    { id: 2, name: "Sarah Wilson", email: "sarah@vertex.com", company: "Vertex Solutions", status: "Active" },
-    { id: 3, name: "Michael Brown", email: "michael@nova.com", company: "Nova Technologies", status: "Active" },
-    { id: 4, name: "Emily Davis", email: "emily@bright.com", company: "Bright Labs", status: "Inactive" },
-  ];
+    { id: "1", name: "John Smith", email: "john@acme.com", company: "Acme Corporation", status: "Active" },
+    { id: "2", name: "Sarah Wilson", email: "sarah@vertex.com", company: "Vertex Solutions", status: "Active" },
+    { id: "3", name: "Michael Brown", email: "michael@nova.com", company: "Nova Technologies", status: "Active" },
+    { id: "4", name: "Emily Davis", email: "emily@bright.com", company: "Bright Labs", status: "Inactive" },
+];
 
   const [customers, setCustomers] = useState<Customer[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) as Customer[] : defaultCustomers;
+      return saved
+  ? (JSON.parse(saved) as Customer[]).map((customer) => ({
+      ...customer,
+      id: String(customer.id),
+    }))
+  : defaultCustomers;
     } catch {
       return defaultCustomers;
     }
@@ -1005,12 +1012,113 @@ const [encryptionLoading, setEncryptionLoading] = useState(false);
 
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
-  const [name, setName] = useState("");
+    const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [notes, setNotes] = useState("");
   const [company, setCompany] = useState("");
-  const handleEncryptionSetup = async () => {
+
+
+// Encrypt customer fields before sending them to the backend
+const encryptCustomerForApi = async (
+  customer: Customer,
+  key: CryptoKey
+) => ({
+  name: await encryptText(customer.name, key),
+  email: await encryptText(customer.email, key),
+  phone: await encryptText(customer.phone ?? "", key),
+  notes: await encryptText(customer.notes ?? "", key),
+  company: customer.company,
+  status: customer.status,
+});
+
+// Convert an encrypted MongoDB record into a decrypted frontend customer
+const decryptServerCustomer = async (
+  record: any,
+  key: CryptoKey
+): Promise<Customer> => ({
+  id: String(record._id ?? record.id),
+  name: await decryptText(record.name, key),
+  email: await decryptText(record.email, key),
+  phone: record.phone ? await decryptText(record.phone, key) : "",
+  notes: record.notes ? await decryptText(record.notes, key) : "",
+  company: record.company ?? "",
+  status: record.status === "Inactive" ? "Inactive" : "Active",
+});
+
+// Load backend customers; migrate existing local customers if backend is empty
+const loadCustomersFromApi = async (key: CryptoKey) => {
+  const token = tokenStorage.getToken();
+
+  if (!token) {
+    throw new Error("Please login again. Authentication token is missing.");
+  }
+
+  const response = await apiRequest("/customers", {
+    method: "GET",
+    token,
+  });
+
+  const serverRecords = Array.isArray(response.data)
+    ? response.data
+    : [];
+
+  if (serverRecords.length > 0) {
+    const decrypted = await Promise.all(
+      serverRecords.map((record: any) =>
+        decryptServerCustomer(record, key)
+      )
+    );
+
+    setCustomers(decrypted);
+    return;
+  }
+
+  // Backend is empty: recover existing encrypted browser records
+  const saved = localStorage.getItem(STORAGE_KEY);
+  const localRecords: Customer[] = saved
+    ? JSON.parse(saved)
+    : customers;
+
+  const decryptedLocal = await Promise.all(
+    localRecords.map(async (customer) => ({
+      ...customer,
+      id: String(customer.id),
+      name: await decryptText(customer.name, key),
+      email: await decryptText(customer.email, key),
+      phone: customer.phone
+        ? await decryptText(customer.phone, key)
+        : "",
+      notes: customer.notes
+        ? await decryptText(customer.notes, key)
+        : "",
+    }))
+  );
+
+  // Migrate existing records to MongoDB
+  const migrated: Customer[] = [];
+
+  for (const customer of decryptedLocal) {
+    const payload = await encryptCustomerForApi(customer, key);
+
+    const created = await apiRequest("/customers", {
+      method: "POST",
+      token,
+      body: JSON.stringify(payload),
+    });
+
+    migrated.push(
+      await decryptServerCustomer(created.data, key)
+    );
+  }
+
+  setCustomers(migrated);
+};
+
+// Setup encryption
+const handleEncryptionSetup = async () => {
   setEncryptionError("");
 
   if (passphrase.length < 12) {
@@ -1029,12 +1137,13 @@ const [encryptionLoading, setEncryptionLoading] = useState(false);
     const salt = generateSalt();
     const key = await deriveEncryptionKey(passphrase, salt);
 
-    // Encrypt existing customer records
     const encryptedCustomers = await Promise.all(
       customers.map(async (customer) => ({
         ...customer,
         name: await encryptText(customer.name, key),
         email: await encryptText(customer.email, key),
+        phone: await encryptText(customer.phone ?? "", key),
+        notes: await encryptText(customer.notes ?? "", key),
       }))
     );
 
@@ -1048,18 +1157,24 @@ const [encryptionLoading, setEncryptionLoading] = useState(false);
     localStorage.setItem("ledgerguard_encryption_check", verification);
     localStorage.setItem(ENCRYPTION_ENABLED_KEY, "true");
 
-    setCustomers(customers);
+    await loadCustomersFromApi(key);
+
     setEncryptionKey(key);
     setEncryptionMode("ready");
     setPassphrase("");
     setConfirmPassphrase("");
-  } catch {
-    setEncryptionError("Encryption setup failed. Please try again.");
+  } catch (error) {
+    setEncryptionError(
+      error instanceof Error
+        ? error.message
+        : "Encryption setup failed. Please try again."
+    );
   } finally {
     setEncryptionLoading(false);
   }
 };
 
+// Unlock encryption and load customers from MongoDB
 const handleEncryptionUnlock = async () => {
   setEncryptionError("");
 
@@ -1081,118 +1196,208 @@ const handleEncryptionUnlock = async () => {
       throw new Error("Invalid passphrase.");
     }
 
-    const saved = localStorage.getItem(STORAGE_KEY);
-    const encryptedCustomers = saved ? JSON.parse(saved) as Customer[] : [];
+    await loadCustomersFromApi(key);
 
-    const decryptedCustomers = await Promise.all(
-      encryptedCustomers.map(async (customer) => ({
-        ...customer,
-        name: await decryptText(customer.name, key),
-        email: await decryptText(customer.email, key),
-      }))
-    );
-
-    setCustomers(decryptedCustomers);
     setEncryptionKey(key);
     setEncryptionMode("ready");
     setPassphrase("");
-  } catch {
-    setEncryptionError("Incorrect passphrase or encrypted data is invalid.");
+  } catch (error) {
+    setEncryptionError(
+      error instanceof Error
+        ? error.message
+        : "Incorrect passphrase or customer data is invalid."
+    );
   } finally {
     setEncryptionLoading(false);
   }
 };
-
-  // Encrypt customer data before saving to browser storage
-const saveCustomers = async (updatedCustomers: Customer[]) => {
-  if (!encryptionKey) {
-    throw new Error("Encryption key is not available. Please unlock encryption.");
-  }
-
-  const encryptedCustomers = await Promise.all(
-    updatedCustomers.map(async (customer) => ({
-      ...customer,
-      name: await encryptText(customer.name, encryptionKey),
-      email: await encryptText(customer.email, encryptionKey),
-    }))
-  );
-
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(encryptedCustomers));
-  setCustomers(updatedCustomers);
+const resetForm = () => {
+  setName("");
+  setEmail("");
+  setPhone("");
+  setNotes("");
+  setCompany("");
+  setEditingId(null);
+  setShowForm(false);
 };
 
-  const resetForm = () => {
-    setName("");
-    setEmail("");
-    setCompany("");
-    setEditingId(null);
-    setShowForm(false);
-  };
-
-  const handleSave = async (e: FormEvent<HTMLFormElement>) => {
+// Save customer through MongoDB
+const handleSave = async (e: FormEvent<HTMLFormElement>) => {
   e.preventDefault();
 
   try {
+    if (!encryptionKey) {
+      throw new Error("Please unlock encryption first.");
+    }
+
+    const token = tokenStorage.getToken();
+
+    if (!token) {
+      throw new Error("Please login again.");
+    }
+
+    const customerData: Customer = {
+      id: editingId ?? "",
+      name: name.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
+      notes: notes.trim(),
+      company: company.trim(),
+      status: editingId
+        ? customers.find((c) => c.id === editingId)?.status ?? "Active"
+        : "Active",
+    };
+
+    if (!customerData.name || !customerData.email) {
+      throw new Error("Customer name and email are required.");
+    }
+
+    const payload = await encryptCustomerForApi(
+      customerData,
+      encryptionKey
+    );
+
     if (editingId !== null) {
-      const updated = customers.map((customer) =>
-        customer.id === editingId
-          ? { ...customer, name, email, company }
-          : customer
+      const response = await apiRequest(
+        `/customers/${encodeURIComponent(editingId)}`,
+        {
+          method: "PUT",
+          token,
+          body: JSON.stringify(payload),
+        }
       );
 
-      await saveCustomers(updated);
-    } else {
-      const newCustomer: Customer = {
-        id: Date.now(),
-        name,
-        email,
-        company,
-        status: "Active",
-      };
+      const updated = await decryptServerCustomer(
+        response.data,
+        encryptionKey
+      );
 
-      await saveCustomers([...customers, newCustomer]);
+      setCustomers((previous) =>
+        previous.map((customer) =>
+          customer.id === editingId ? updated : customer
+        )
+      );
+    } else {
+      const response = await apiRequest("/customers", {
+        method: "POST",
+        token,
+        body: JSON.stringify(payload),
+      });
+
+      const created = await decryptServerCustomer(
+        response.data,
+        encryptionKey
+      );
+
+      setCustomers((previous) => [...previous, created]);
     }
 
     resetForm();
   } catch (error) {
-    alert(error instanceof Error ? error.message : "Customer save failed.");
-  }
-};
-  const handleEdit = (customer: Customer) => {
-    setEditingId(customer.id);
-    setName(customer.name);
-    setEmail(customer.email);
-    setCompany(customer.company);
-    setShowForm(true);
-  };
-
-  const handleDelete = async (id: number) => {
-  if (window.confirm("Are you sure you want to delete this customer?")) {
-    try {
-      await saveCustomers(customers.filter((customer) => customer.id !== id));
-    } catch (error) {
-      alert(error instanceof Error ? error.message : "Customer delete failed.");
-    }
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Customer save failed."
+    );
   }
 };
 
-  // Toggle customer status
-  const toggleStatus = async (id: number) => {
-  const updated = customers.map((customer) =>
-    customer.id === id
-      ? {
-          ...customer,
-          status: customer.status === "Active" ? "Inactive" : "Active",
-        } as Customer
-      : customer
-  );
+const handleEdit = (customer: Customer) => {
+  setEditingId(customer.id);
+  setName(customer.name);
+  setEmail(customer.email);
+  setPhone(customer.phone ?? "");
+  setNotes(customer.notes ?? "");
+  setCompany(customer.company);
+  setShowForm(true);
+};
+
+// Delete customer from MongoDB
+const handleDelete = async (id: string) => {
+  if (!window.confirm("Are you sure you want to delete this customer?")) {
+    return;
+  }
 
   try {
-    await saveCustomers(updated);
+    const token = tokenStorage.getToken();
+
+    if (!token) {
+      throw new Error("Please login again.");
+    }
+
+    await apiRequest(`/customers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      token,
+    });
+
+    setCustomers((previous) =>
+      previous.filter((customer) => customer.id !== id)
+    );
   } catch (error) {
-    alert(error instanceof Error ? error.message : "Status update failed.");
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Customer delete failed."
+    );
   }
 };
+
+// Update customer status in MongoDB
+const toggleStatus = async (id: string) => {
+  try {
+    if (!encryptionKey) {
+      throw new Error("Please unlock encryption first.");
+    }
+
+    const token = tokenStorage.getToken();
+
+    if (!token) {
+      throw new Error("Please login again.");
+    }
+
+    const customer = customers.find((item) => item.id === id);
+
+    if (!customer) {
+      throw new Error("Customer not found.");
+    }
+
+    const updatedCustomer: Customer = {
+      ...customer,
+      status:
+        customer.status === "Active" ? "Inactive" : "Active",
+    };
+
+    const payload = await encryptCustomerForApi(
+      updatedCustomer,
+      encryptionKey
+    );
+
+    const response = await apiRequest(
+      `/customers/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        token,
+        body: JSON.stringify(payload),
+      }
+    );
+
+    const updated = await decryptServerCustomer(
+      response.data,
+      encryptionKey
+    );
+
+    setCustomers((previous) =>
+      previous.map((item) => item.id === id ? updated : item)
+    );
+  } catch (error) {
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Status update failed."
+    );
+  }
+};
+
 
   const filteredCustomers = customers.filter((customer) =>
     `${customer.name} ${customer.email} ${customer.company}`
@@ -1461,6 +1666,33 @@ const saveCustomers = async (updatedCustomers: Customer[]) => {
 
               <div>
                 <label className="block text-sm font-semibold mb-2">
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="Enter phone number"
+                  className="w-full border border-slate-200 rounded-xl px-4 py-3 outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold mb-2">
+                  Notes
+                </label>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Enter customer notes"
+                  rows={3}
+                  className="w-full border border-slate-200 rounded-xl px-4 py-3 outline-none focus:border-indigo-500"
+                />
+              </div>
+
+
+              <div>
+                <label className="block text-sm font-semibold mb-2">
                   Company Name
                 </label>
                 <input
@@ -1557,8 +1789,7 @@ function Plans() {
     setPlans(updatedPlans);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedPlans));
   };
-
-  const resetForm = () => {
+    const resetForm = () => {
     setName("");
     setMonthly("");
     setYearly("");
@@ -1566,6 +1797,9 @@ function Plans() {
     setEditingId(null);
     setShowForm(false);
   };
+
+
+
 
   const handleSave = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -2559,9 +2793,9 @@ function Invoices() {
           </div>
           <table>
             <tr><th>Description</th><th>Amount</th></tr>
-            <tr><td>Billing Services</td><td>₹${invoice.amount.toLocaleString("en-IN")}</td></tr>
+            <tr><td>Billing Services</td><td>â‚¹${invoice.amount.toLocaleString("en-IN")}</td></tr>
           </table>
-          <div class="total">Total: ₹${invoice.amount.toLocaleString("en-IN")}</div>
+          <div class="total">Total: â‚¹${invoice.amount.toLocaleString("en-IN")}</div>
           <div class="footer">Thank you for your business!<br/>Generated by LedgerGuard</div>
           <script>window.onload = function() { window.print(); };</script>
         </body>
@@ -2624,14 +2858,14 @@ function Invoices() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm text-slate-500">Total Amount</p>
           <h2 className="mt-2 text-2xl font-bold text-slate-900">
-            ₹{totalAmount.toLocaleString("en-IN")}
+            â‚¹{totalAmount.toLocaleString("en-IN")}
           </h2>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm text-slate-500">Paid Amount</p>
           <h2 className="mt-2 text-2xl font-bold text-emerald-600">
-            ₹{paidAmount.toLocaleString("en-IN")}
+            â‚¹{paidAmount.toLocaleString("en-IN")}
           </h2>
         </div>
 
@@ -2680,7 +2914,7 @@ function Invoices() {
                     </td>
                     <td className="px-4 py-4 text-slate-700">{invoice.customer}</td>
                     <td className="px-4 py-4 font-semibold text-slate-900">
-                      ₹{invoice.amount.toLocaleString("en-IN")}
+                      â‚¹{invoice.amount.toLocaleString("en-IN")}
                     </td>
                     <td className="px-4 py-4 text-slate-600">{invoice.dueDate}</td>
                     <td className="px-4 py-4">
@@ -2755,7 +2989,7 @@ function Invoices() {
                 onClick={resetForm}
                 className="text-2xl text-slate-400 hover:text-slate-700"
               >
-                ×
+                Ã—
               </button>
             </div>
 
@@ -2789,7 +3023,7 @@ function Invoices() {
 
               <div>
                 <label className="mb-1 block text-sm font-medium text-slate-700">
-                  Invoice Amount (₹)
+                  Invoice Amount (â‚¹)
                 </label>
 
                 <input
@@ -3115,7 +3349,7 @@ function Security() {
           disabled={loading}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-semibold disabled:opacity-50"
         >
-          {loading ? "Checking..." : "✓ Verify Ledger"}
+          {loading ? "Checking..." : "âœ“ Verify Ledger"}
         </button>
       </div>
 
@@ -3556,7 +3790,7 @@ function Team() {
             onClick={exportCSV}
             className="border border-slate-200 bg-white px-4 py-3 rounded-xl font-semibold text-sm hover:bg-slate-50"
           >
-            ↓ Export CSV
+            â†“ Export CSV
           </button>
 
           <button
@@ -3606,7 +3840,7 @@ function Team() {
             onClick={() => setMessage("")}
             className="font-bold"
           >
-            ×
+            Ã—
           </button>
         </div>
       )}
@@ -3746,7 +3980,7 @@ function Team() {
                 onClick={resetForm}
                 className="text-slate-500 hover:text-red-500 text-2xl"
               >
-                ×
+                Ã—
               </button>
             </div>
 
