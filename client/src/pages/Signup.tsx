@@ -25,6 +25,7 @@ function Signup() {
   const [agree, setAgree] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const strength =
     password.length === 0 ? 0 :
@@ -42,6 +43,10 @@ function Signup() {
     setMessage("Please fill in all required fields.");
     return;
   }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+  setMessage("Please enter a valid email address.");
+  return;
+}
 
   if (password.length < 8) {
     setMessage("Password must contain at least 8 characters.");
@@ -59,7 +64,8 @@ function Signup() {
   }
 
   try {
-    setMessage("Creating your account...");
+  setIsSubmitting(true);
+  setMessage("Creating your account...");
 
     await apiRequest("/auth/signup", {
       method: "POST",
@@ -84,7 +90,9 @@ function Signup() {
         : "Signup failed. Please try again.";
 
     setMessage(errorMessage);
-  }
+} finally {
+  setIsSubmitting(false);
+}
 };
 
   const inputClass =
@@ -312,12 +320,13 @@ function Signup() {
               </label>
 
               <button
-                type="submit"
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 py-4 text-sm font-semibold text-white shadow-lg shadow-indigo-200 transition hover:bg-indigo-700 hover:-translate-y-0.5"
-              >
-                Create Account
-                <ArrowRight size={18} />
-              </button>
+  type="submit"
+  disabled={isSubmitting}
+  className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 py-4 text-sm font-semibold text-white shadow-lg shadow-indigo-200 transition hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed"
+>
+  {isSubmitting ? "Creating Account..." : "Create Account"}
+  {!isSubmitting && <ArrowRight size={18} />}
+</button>
 
               {message && (
                 <p
